@@ -380,11 +380,11 @@ mod tests {
             .with_max_ttl(Duration::from_secs(600));
         let s = config.new_session(Some(Duration::from_secs(10_000)));
         assert_eq!(s.expires_at, s.absolute_expires_at);
-        assert_eq!((s.absolute_expires_at - s.created_at).num_seconds(), 600);
+        assert_eq!((s.absolute_expires_at - s.created_at).whole_seconds(), 600);
         crate::traits::validate_session_id(&s.id).unwrap();
 
         let s = config.new_session(None);
-        assert_eq!((s.expires_at - s.created_at).num_seconds(), 60);
+        assert_eq!((s.expires_at - s.created_at).whole_seconds(), 60);
         assert!(config.is_live(&s));
     }
 
@@ -394,7 +394,7 @@ mod tests {
             .unwrap()
             .with_idle_timeout(Duration::from_secs(60));
         let mut s = config.new_session(None);
-        s.last_accessed_at = chrono::Utc::now() - chrono::Duration::seconds(61);
+        s.last_accessed_at = time::OffsetDateTime::now_utc() - time::Duration::seconds(61);
         assert!(!config.is_live(&s));
     }
 }

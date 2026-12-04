@@ -445,7 +445,10 @@ impl SessionStore for CouchDbSessionStore {
     }
 
     async fn cleanup_expired(&self) -> SessionResult<usize> {
-        let now = chrono::Utc::now().to_rfc3339();
+        // Same encoding as the stored `expires_at` values the view emits, so
+        // the string comparison CouchDB does on the view keys lines up.
+        let now = crate::rfc3339::format(time::OffsetDateTime::now_utc())
+            .ok_or_else(|| SessionError::Other("current time is out of range".to_string()))?;
         let url = format!(
             "{}/_design/sessions/_view/by_expiration?endkey=\"{}\"&include_docs=true",
             self.base_url, now

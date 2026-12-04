@@ -9,6 +9,19 @@ Earlier changes are recorded in the workspace [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
+### Changed
+
+- Requires `armature-log` 0.4.
+- `armature-log` is now optional and enabled by the `redis` feature, the only backend that logs through it; building without `redis` no longer pulls it in.
+- **Breaking:** replaced `chrono` with `time` 0.3, since `chrono` is unmaintained ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)). The public fields `Session::created_at`, `Session::last_accessed_at`, `Session::expires_at` and `Session::absolute_expires_at` changed from `chrono::DateTime<chrono::Utc>` to `time::OffsetDateTime` (always UTC). No function signature changed: TTLs and timeouts were and remain `std::time::Duration`. The serde wire format is unchanged: timestamps are still written as RFC 3339 in UTC with a `Z` suffix and 0/3/6/9 fractional digits, byte-for-byte what chrono wrote, so sessions already stored in Redis, memcached or CouchDB keep loading; any RFC 3339 offset is accepted on read and normalised to UTC. Code that reads or sets these fields must use `time` (`OffsetDateTime::now_utc()`, `time::Duration`, `.unix_timestamp()`) instead of `chrono`. `CouchDbSessionStore::cleanup_expired` now sends the current time to the `by_expiration` view in that same `Z` form (it sent `+00:00`), so it compares like-for-like with the stored `expires_at` keys.
+- Raised the MSRV to Rust 1.100 (`rust-version = "1.100"`); the CI MSRV job now checks on 1.100.0.
+
+### Removed
+
+- Dropped the unused dependency `armature-redis`.
+
 ## [0.4.0] - 2026-10-17
 
 ### Security
