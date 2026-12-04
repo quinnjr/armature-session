@@ -139,9 +139,9 @@ impl SessionStore for MemcachedSessionStore {
         // Calculate remaining TTL. Memcached treats an expiry above 30 days
         // as an absolute Unix timestamp, so cap the relative value there.
         const MEMCACHED_MAX_RELATIVE_TTL: i64 = 60 * 60 * 24 * 30;
-        let now = chrono::Utc::now();
+        let now = time::OffsetDateTime::now_utc();
         let remaining = (session.expires_at.min(session.absolute_expires_at) - now)
-            .num_seconds()
+            .whole_seconds()
             .clamp(0, MEMCACHED_MAX_RELATIVE_TTL) as u32;
 
         // Like the Redis store: an already-expired session cannot be saved,

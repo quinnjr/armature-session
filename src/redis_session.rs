@@ -132,9 +132,9 @@ impl SessionStore for RedisSessionStore {
             .map_err(|e| SessionError::Serialization(e.to_string()))?;
 
         // Calculate remaining TTL
-        let now = chrono::Utc::now();
+        let now = time::OffsetDateTime::now_utc();
         let remaining = (session.expires_at.min(session.absolute_expires_at) - now)
-            .num_seconds()
+            .whole_seconds()
             .max(0) as u64;
 
         // A non-positive TTL means the session is already expired, so there is

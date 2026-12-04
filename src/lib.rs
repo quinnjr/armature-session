@@ -133,6 +133,8 @@ pub mod cookie;
 pub mod error;
 pub mod traits;
 
+mod rfc3339;
+
 #[cfg(feature = "redis")]
 pub mod redis_session;
 
