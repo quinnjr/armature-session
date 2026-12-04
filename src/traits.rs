@@ -2,14 +2,18 @@
 
 use crate::error::{SessionError, SessionResult};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
+use time::{OffsetDateTime, PrimitiveDateTime};
 
 /// Session data structure.
 ///
 /// Contains all session information including metadata and user data.
+///
+/// Timestamps are always in UTC and serialise as RFC 3339 strings with a `Z`
+/// suffix (e.g. `"2026-01-02T03:04:05.120Z"`), the same bytes earlier,
+/// chrono-based versions wrote, so stored sessions keep loading.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     /// Unique session identifier
@@ -17,33 +21,37 @@ pub struct Session {
     /// Session data as key-value pairs
     pub data: HashMap<String, serde_json::Value>,
     /// Session creation timestamp
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub created_at: OffsetDateTime,
     /// Last access timestamp
-    pub last_accessed_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub last_accessed_at: OffsetDateTime,
     /// Session expiration timestamp (sliding: moved by [`Session::extend`]).
-    pub expires_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub expires_at: OffsetDateTime,
     /// Absolute expiration timestamp.
     ///
     /// Fixed when the session is created and never moved by
     /// [`Session::extend`], [`Session::touch`] or
     /// [`SessionStore::regenerate`]: a session cannot outlive it no matter
     /// how active it is. [`Session::expires_at`] is clamped to it.
-    pub absolute_expires_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub absolute_expires_at: OffsetDateTime,
     /// User agent (optional)
     pub user_agent: Option<String>,
     /// IP address (optional)
     pub ip_address: Option<String>,
 }
 
-/// Convert a std `Duration` to a chrono one, saturating instead of failing.
-fn chrono_duration(d: Duration) -> chrono::Duration {
-    chrono::Duration::from_std(d).unwrap_or(chrono::Duration::MAX)
-}
+/// The latest instant `time` can represent, in UTC.
+const MAX_UTC: OffsetDateTime = PrimitiveDateTime::MAX.assume_utc();
 
 /// `now + d`, saturating at the maximum representable timestamp.
-fn add_saturating(now: DateTime<Utc>, d: Duration) -> DateTime<Utc> {
-    now.checked_add_signed(chrono_duration(d))
-        .unwrap_or(DateTime::<Utc>::MAX_UTC)
+fn add_saturating(now: OffsetDateTime, d: Duration) -> OffsetDateTime {
+    time::Duration::try_from(d)
+        .ok()
+        .and_then(|d| now.checked_add(d))
+        .unwrap_or(MAX_UTC)
 }
 
 impl Session {
@@ -55,7 +63,7 @@ impl Session {
     /// sliding expiry up to a longer hard cap (the stores do this with
     /// [`SessionConfig::max_ttl`](crate::SessionConfig::max_ttl)).
     pub fn new(id: impl Into<String>, ttl: Duration) -> Self {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let expires_at = add_saturating(now, ttl);
         Self {
             id: id.into(),
@@ -82,14 +90,14 @@ impl Session {
 
     /// Check if the session has expired (sliding or absolute expiry).
     pub fn is_expired(&self) -> bool {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         now > self.expires_at || now > self.absolute_expires_at
     }
 
     /// Check if the session has been idle for longer than `idle_timeout`
     /// (time since [`Session::last_accessed_at`]).
     pub fn is_idle(&self, idle_timeout: Duration) -> bool {
-        Utc::now() > add_saturating(self.last_accessed_at, idle_timeout)
+        OffsetDateTime::now_utc() > add_saturating(self.last_accessed_at, idle_timeout)
     }
 
     /// Get a value from the session data.
@@ -129,7 +137,7 @@ impl Session {
 
     /// Update the last accessed timestamp.
     pub fn touch(&mut self) {
-        self.last_accessed_at = Utc::now();
+        self.last_accessed_at = OffsetDateTime::now_utc();
     }
 
     /// Extend the session expiration.
@@ -137,7 +145,8 @@ impl Session {
     /// The new expiry is clamped to [`Session::absolute_expires_at`], so an
     /// active session still ends at its absolute lifetime.
     pub fn extend(&mut self, ttl: Duration) {
-        self.expires_at = add_saturating(Utc::now(), ttl).min(self.absolute_expires_at);
+        self.expires_at =
+            add_saturating(OffsetDateTime::now_utc(), ttl).min(self.absolute_expires_at);
     }
 
     /// Set user agent.
@@ -454,6 +463,61 @@ mod tests {
         assert!(!err.to_string().contains("evil"));
     }
 
+    /// A session as `armature-session` 0.4 (chrono) wrote it to a store.
+    const CHRONO_SESSION_JSON: &str = r#"{"id":"abc","data":{"user_id":42},"created_at":"2026-01-02T03:04:05Z","last_accessed_at":"2026-01-02T03:04:05.120Z","expires_at":"2026-01-02T04:04:05.123400Z","absolute_expires_at":"2026-01-09T03:04:05.000000001Z","user_agent":null,"ip_address":"127.0.0.1"}"#;
+
+    #[test]
+    fn session_json_is_byte_identical_to_chrono() {
+        let session: Session = serde_json::from_str(CHRONO_SESSION_JSON).unwrap();
+        assert_eq!(
+            serde_json::to_string(&session).unwrap(),
+            CHRONO_SESSION_JSON
+        );
+    }
+
+    #[test]
+    fn chrono_written_session_still_loads() {
+        use time::macros::datetime;
+
+        let session: Session = serde_json::from_str(CHRONO_SESSION_JSON).unwrap();
+        assert_eq!(session.id, "abc");
+        assert_eq!(session.get::<i32>("user_id"), Some(42));
+        assert_eq!(session.created_at, datetime!(2026-01-02 03:04:05 UTC));
+        assert_eq!(
+            session.last_accessed_at,
+            datetime!(2026-01-02 03:04:05.12 UTC)
+        );
+        assert_eq!(session.expires_at, datetime!(2026-01-02 04:04:05.1234 UTC));
+        assert_eq!(
+            session.absolute_expires_at,
+            datetime!(2026-01-09 03:04:05.000000001 UTC)
+        );
+        assert_eq!(session.ip_address.as_deref(), Some("127.0.0.1"));
+    }
+
+    #[test]
+    fn session_timestamps_are_normalised_to_utc_on_load() {
+        use time::macros::datetime;
+
+        let json = CHRONO_SESSION_JSON.replace("2026-01-02T03:04:05Z", "2026-01-02T05:04:05+02:00");
+        let session: Session = serde_json::from_str(&json).unwrap();
+        assert_eq!(session.created_at, datetime!(2026-01-02 03:04:05 UTC));
+        assert_eq!(session.created_at.offset(), time::UtcOffset::UTC);
+        assert!(
+            serde_json::from_str::<Session>(
+                &CHRONO_SESSION_JSON.replace("2026-01-02T03:04:05Z", "yesterday")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn huge_ttl_saturates_instead_of_panicking() {
+        let session = Session::new("x", Duration::MAX);
+        assert_eq!(session.expires_at, MAX_UTC);
+        assert!(serde_json::to_string(&session).is_ok());
+    }
+
     #[test]
     fn extend_is_clamped_to_absolute_lifetime() {
         let mut session = Session::new("x", Duration::from_secs(60))
@@ -477,7 +541,7 @@ mod tests {
             .with_absolute_lifetime(Duration::from_secs(7200));
         // Simulate a session created long ago whose sliding expiry was kept
         // fresh: the absolute cap has passed.
-        session.absolute_expires_at = Utc::now() - chrono::Duration::seconds(1);
+        session.absolute_expires_at = OffsetDateTime::now_utc() - time::Duration::seconds(1);
         assert!(session.is_expired());
     }
 
@@ -485,7 +549,7 @@ mod tests {
     fn idle_detection() {
         let mut session = Session::new("x", Duration::from_secs(3600));
         assert!(!session.is_idle(Duration::from_secs(60)));
-        session.last_accessed_at = Utc::now() - chrono::Duration::seconds(120);
+        session.last_accessed_at = OffsetDateTime::now_utc() - time::Duration::seconds(120);
         assert!(session.is_idle(Duration::from_secs(60)));
         session.touch();
         assert!(!session.is_idle(Duration::from_secs(60)));
@@ -589,7 +653,7 @@ mod tests {
             ..Default::default()
         };
         let mut session = store.create(None).await.unwrap();
-        session.last_accessed_at = Utc::now() - chrono::Duration::seconds(120);
+        session.last_accessed_at = OffsetDateTime::now_utc() - time::Duration::seconds(120);
         store.save(&session).await.unwrap();
 
         assert!(store.get(&session.id).await.unwrap().is_none());
@@ -604,7 +668,7 @@ mod tests {
     async fn absolutely_expired_session_is_dropped_on_load() {
         let store = MemoryStore::default();
         let mut session = store.create(None).await.unwrap();
-        session.absolute_expires_at = Utc::now() - chrono::Duration::seconds(1);
+        session.absolute_expires_at = OffsetDateTime::now_utc() - time::Duration::seconds(1);
         store.save(&session).await.unwrap();
 
         assert!(store.get(&session.id).await.unwrap().is_none());
