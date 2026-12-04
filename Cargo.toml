@@ -1,6 +1,6 @@
 [package]
 name = "armature-session"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.100"
 authors = ["Joseph Quinn <quinn.josephr@proton.me>"]
@@ -13,7 +13,7 @@ categories = ["web-programming", "caching"]
 
 [dependencies]
 # Logging
-armature-log = { version = "0.3", optional = true }
+armature-log = { version = "0.4", optional = true }
 
 # Core dependencies
 async-trait = "0.1"
