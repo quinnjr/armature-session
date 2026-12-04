@@ -26,9 +26,6 @@ tokio = { version = "1.53", features = ["sync"] }
 # Session IDs: 256 bits straight from the OS CSPRNG.
 getrandom = "0.4"
 chrono = { version = "0.4", features = ["serde"] }
-
-# Redis support (default) - uses armature-redis for DI integration
-armature-redis = { version = "0.3", optional = true }
 redis = { version = "1.7", features = ["tokio-comp", "connection-manager"], optional = true }
 
 # Memcached support (optional feature flag)
@@ -40,7 +37,7 @@ reqwest = { version = "0.13", features = ["json", "rustls"], default-features = 
 [features]
 # Redis is the default backend
 default = ["redis"]
-redis = ["dep:redis", "armature-redis"]
+redis = ["dep:redis"]
 memcached = ["dep:memcache"]
 # OPT-IN OPENSSL EXCEPTION: `memcache` 0.21 only implements TLS through the
 # `openssl` crate (no rustls backend exists), so enabling this feature links
