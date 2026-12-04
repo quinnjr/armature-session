@@ -13,7 +13,7 @@ categories = ["web-programming", "caching"]
 
 [dependencies]
 # Logging
-armature-log = { version = "0.3" }
+armature-log = { version = "0.3", optional = true }
 
 # Core dependencies
 async-trait = "0.1"
@@ -39,7 +39,7 @@ reqwest = { version = "0.13", features = ["json", "rustls"], default-features = 
 [features]
 # Redis is the default backend
 default = ["redis"]
-redis = ["dep:redis"]
+redis = ["dep:redis", "dep:armature-log"]
 memcached = ["dep:memcache"]
 # OPT-IN OPENSSL EXCEPTION: `memcache` 0.21 only implements TLS through the
 # `openssl` crate (no rustls backend exists), so enabling this feature links
